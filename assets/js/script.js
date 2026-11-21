@@ -90,23 +90,51 @@ if (copyrightContainer) {
   copyrightContainer.dataset.i18n = "footer_copyright";
   copyrightContainer.dataset.i18nYear = String(currentYear);
 }
-function updateLastModified() {
-  const d = new Date(document.lastModified);
-  let formatted = "";
-  if (!isNaN(d.getTime())) {
-    const day = String(d.getDate()).padStart(2, "0");
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const year = d.getFullYear();
-    const hours = String(d.getHours()).padStart(2, "0");
-    const minutes = String(d.getMinutes()).padStart(2, "0");
-    formatted = `${day}/${month}/${year} ${hours}:${minutes}`;
-  } else {
-    formatted = document.lastModified;
-  }
-
+async function updateLastModified() {
   const lastModifiedContainer = document.getElementById("last-modified-date");
-  if (lastModifiedContainer) {
-    lastModifiedContainer.textContent = formatted;
+  if (!lastModifiedContainer) return;
+
+  lastModifiedContainer.textContent = "Loading...";
+  try {
+    const sitemapUrl = new URL("../../sitemap.xml", document.currentScript.src);
+    const response = await fetch(sitemapUrl, { cache: "no-cache" });
+    if (!response.ok) {
+      throw new Error(`Request failed with status ${response.status}`);
+    }
+
+    const sitemap = new DOMParser().parseFromString(await response.text(), "application/xml");
+    if (sitemap.querySelector("parsererror")) {
+      throw new Error("Invalid sitemap XML");
+    }
+
+    const pagePath = window.location.pathname;
+    const pageEntry = Array.from(
+      sitemap.getElementsByTagNameNS("http://www.sitemaps.org/schemas/sitemap/0.9", "url")
+    ).find((entry) => {
+      const location = entry.getElementsByTagNameNS(
+        "http://www.sitemaps.org/schemas/sitemap/0.9",
+        "loc"
+      )[0]?.textContent;
+      return location && new URL(location).pathname === pagePath;
+    });
+    const lastModified = pageEntry?.getElementsByTagNameNS(
+      "http://www.sitemaps.org/schemas/sitemap/0.9",
+      "lastmod"
+    )[0]?.textContent?.trim();
+    const date = lastModified ? new Date(lastModified) : null;
+    if (!date || isNaN(date.getTime())) {
+      throw new Error(`No valid sitemap modification date found for ${pagePath}`);
+    }
+
+    const day = String(date.getDate()).padStart(2, "0");
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const year = date.getFullYear();
+    const hours = String(date.getHours()).padStart(2, "0");
+    const minutes = String(date.getMinutes()).padStart(2, "0");
+    lastModifiedContainer.textContent = `${day}/${month}/${year} ${hours}:${minutes}`;
+  } catch (error) {
+    lastModifiedContainer.textContent = "Unavailable";
+    console.error("Error loading page modification date from sitemap:", error);
   }
 }
 updateLastModified();
