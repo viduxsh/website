@@ -107,15 +107,31 @@ async function updateLastModified() {
       throw new Error("Invalid sitemap XML");
     }
 
-    const pagePath = window.location.pathname;
-    const pageEntry = Array.from(
+    const sitemapEntries = Array.from(
       sitemap.getElementsByTagNameNS("http://www.sitemaps.org/schemas/sitemap/0.9", "url")
-    ).find((entry) => {
+    );
+    const siteRootLocation = sitemapEntries[0]?.getElementsByTagNameNS(
+      "http://www.sitemaps.org/schemas/sitemap/0.9",
+      "loc"
+    )[0]?.textContent?.trim();
+    if (!siteRootLocation) {
+      throw new Error("Sitemap does not contain a site root URL");
+    }
+
+    const siteBasePath = new URL(siteRootLocation).pathname;
+    const normalizeSitePath = (path) => {
+      if (siteBasePath === "/") return path;
+      const basePath = siteBasePath.endsWith("/") ? siteBasePath : `${siteBasePath}/`;
+      if (path === basePath.slice(0, -1)) return "/";
+      return path.startsWith(basePath) ? `/${path.slice(basePath.length)}` : path;
+    };
+    const pagePath = normalizeSitePath(window.location.pathname);
+    const pageEntry = sitemapEntries.find((entry) => {
       const location = entry.getElementsByTagNameNS(
         "http://www.sitemaps.org/schemas/sitemap/0.9",
         "loc"
       )[0]?.textContent;
-      return location && new URL(location).pathname === pagePath;
+      return location && normalizeSitePath(new URL(location).pathname) === pagePath;
     });
     const lastModified = pageEntry?.getElementsByTagNameNS(
       "http://www.sitemaps.org/schemas/sitemap/0.9",

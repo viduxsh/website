@@ -39,52 +39,89 @@ jobs:
         env:
           GOATCOUNTER_API_KEY: ${{ secrets.GOATCOUNTER_API_KEY }}
         run: |
-          set -euo pipefail
-          : "${GOATCOUNTER_API_KEY:?Set the GOATCOUNTER_API_KEY repository secret}"
-
-          sites="$(curl --fail-with-body --silent --show-error \
-            --header "Authorization: Bearer ${GOATCOUNTER_API_KEY}" \
-            'https://viduxsh.goatcounter.com/api/v0/sites')"
-
-          start="$(printf '%s' "$sites" | node -e '
-            let body = "";
-            process.stdin.setEncoding("utf8");
-            process.stdin.on("data", chunk => body += chunk);
-            process.stdin.on("end", () => {
-              const site = JSON.parse(body).sites.find(site => site.code === "viduxsh");
-              if (!site || !site.first_hit_at) {
-                throw new Error("Could not find the first GoatCounter visit for viduxsh");
-              }
-              const firstHit = new Date(site.first_hit_at);
-              if (Number.isNaN(firstHit.getTime())) {
-                throw new Error("GoatCounter returned an invalid first-hit date");
-              }
-              firstHit.setUTCMinutes(0, 0, 0);
-              process.stdout.write(firstHit.toISOString());
-            });
-          ')"
-
-          response="$(curl --fail-with-body --silent --show-error --get \
-            --data-urlencode "start=${start}" \
-            --header "Authorization: Bearer ${GOATCOUNTER_API_KEY}" \
-            'https://viduxsh.goatcounter.com/api/v0/stats/total')"
-
           mkdir -p _site/assets/data
-          printf '%s' "$response" | node -e '
-            let body = "";
-            process.stdin.setEncoding("utf8");
-            process.stdin.on("data", chunk => body += chunk);
-            process.stdin.on("end", () => {
-              const total = JSON.parse(body).total;
-              if (!Number.isSafeInteger(total) || total < 0) {
-                throw new Error("GoatCounter returned an invalid total");
-              }
-              require("fs").writeFileSync(
-                "_site/assets/data/visitor-count.json",
-                JSON.stringify({ count: total }) + "\n"
-              );
-            });
-          '
+
+          response_file="$(mktemp)"
+          status=1
+
+          if [ -n "${GOATCOUNTER_API_KEY:-}" ]; then
+            sites="$(curl --fail-with-body --silent --show-error \
+              --header "Authorization: Bearer ${GOATCOUNTER_API_KEY}" \
+              'https://viduxsh.goatcounter.com/api/v0/sites' 2>/dev/null)" || sites=""
+
+            if [ -n "$sites" ]; then
+              start="$(printf '%s' "$sites" | node -e '
+                let body = "";
+                process.stdin.setEncoding("utf8");
+                process.stdin.on("data", chunk => body += chunk);
+                process.stdin.on("end", () => {
+                  try {
+                    const site = JSON.parse(body).sites.find(site => site.code === "viduxsh");
+                    if (!site || !site.first_hit_at) process.exit(1);
+                    const firstHit = new Date(site.first_hit_at);
+                    if (Number.isNaN(firstHit.getTime())) process.exit(1);
+                    firstHit.setUTCMinutes(0, 0, 0);
+                    process.stdout.write(firstHit.toISOString());
+                  } catch {
+                    process.exit(1);
+                  }
+                });
+              ' 2>/dev/null)" || start=""
+
+              if [ -n "$start" ] && curl --fail-with-body --silent --show-error --get \
+                --data-urlencode "start=${start}" \
+                --header "Authorization: Bearer ${GOATCOUNTER_API_KEY}" \
+                'https://viduxsh.goatcounter.com/api/v0/stats/total' \
+                --output "$response_file"; then
+                if node -e '
+                  const fs = require("fs");
+                  let body;
+                  try {
+                    body = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                  } catch {
+                    process.exit(1);
+                  }
+                  if (!Number.isSafeInteger(body.total) || body.total < 0) process.exit(1);
+                ' "$response_file"; then
+                  status=0
+                fi
+              fi
+            fi
+          fi
+
+          if [ "$status" -ne 0 ]; then
+            echo "GoatCounter API unavailable; retaining the last deployed visitor count."
+
+            if [ -f "assets/data/visitor-count.json" ]; then
+              cp "assets/data/visitor-count.json" "$response_file"
+            elif curl --fail --silent --show-error \
+              'https://viduxsh.github.io/website/assets/data/visitor-count.json' \
+              --output "$response_file"; then
+              echo "Loaded the last deployed visitor count."
+            else
+              printf '{"count":0}\n' > "$response_file"
+              echo "No previous visitor count found; using 0."
+            fi
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const source = process.argv[1];
+            const destination = "_site/assets/data/visitor-count.json";
+            const body = fs.readFileSync(source, "utf8");
+            let count;
+            try {
+              count = JSON.parse(body).total ?? JSON.parse(body).count;
+            } catch {
+              count = undefined;
+            }
+            if (!Number.isSafeInteger(count) || count < 0) {
+              count = 0;
+            }
+            fs.writeFileSync(destination, JSON.stringify({ count }) + "\n");
+          ' "$response_file"
+
+          rm -f "$response_file"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

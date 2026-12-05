@@ -3,7 +3,7 @@
  * Fornisce supporto offline, caching delle risorse e criteri di installabilità PWA.
  */
 
-const CACHE_NAME = "viduxsh-v1";
+const CACHE_NAME = "viduxsh-v2";
 
 const PRECACHE_ASSETS = [
   "./",
@@ -61,9 +61,13 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  const networkRequest = req.destination === "script"
+    ? new Request(req, { cache: "reload" })
+    : req;
+
   // Rispondi con Network-First (navigazione e risorse)
   event.respondWith(
-    fetch(req)
+    fetch(networkRequest)
       .then((networkRes) => {
         // Se la risposta è valida, clonala e aggiorna la cache
         if (networkRes && networkRes.status === 200 && networkRes.type === "basic") {
